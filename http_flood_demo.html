@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HTTP Flood Attack Simulation — OSI Layer 7 Defense</title>
+  <style>
+    /* ── Global styles ── */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #f5f5f5;
+      color: #1a1a1a;
+      padding: 2rem;
+    }
+    h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+    .subtitle {
+      font-size: 13px;
+      color: #666;
+      margin-bottom: 1.5rem;
+      font-family: monospace;
+    }
+
+    /* ── Stat cards ── */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 1.5rem;
+    }
+    .stat {
+      background: white;
+      border: 1px solid #e0e0e0;
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .stat-label { font-size: 11px; color: #888; margin-bottom: 6px; }
+    .stat-val   { font-size: 24px; font-weight: 600; color: #1a1a1a; }
+    .stat-val.ok     { color: #1D9E75; }
+    .stat-val.warn   { color: #BA7517; }
+    .stat-val.danger { color: #E24B4A; }
+
+    /* ── Two-panel layout ── */
+    .panels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 1.5rem;
+    }
+    .panel {
+      background: white;
+      border: 1px solid #e0e0e0;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #555;
+      background: #fafafa;
+      border-bottom: 1px solid #e0e0e0;
+    }
+
+    /* ── Request log ── */
+    .log-body {
+      height: 180px;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .log-line {
+      font-size: 11px;
+      font-family: monospace;
+      padding: 3px 8px;
+      border-radius: 4px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    /* Color-coded by HTTP status */
+    .log-line.allow { background: #e8f8f1; color: #085041; } /* 200 OK    */
+    .log-line.limit { background: #fef3e2; color: #854F0B; } /* 429 Rate  */
+    .log-line.block { background: #fdeaea; color: #A32D2D; } /* 403 Block */
+
+    .log-time { opacity: 0.6; min-width: 56px; }
+    .log-ip   { min-width: 100px; font-weight: 700; }
+
+    /* ── RPS chart ── */
+    .chart-wrap { padding: 10px 14px 0; }
+    canvas#rpsChart { width: 100%; height: 130px; display: block; }
+
+    /* ── IP table ── */
+    .ip-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .ip-table th {
+      font-size: 11px; color: #888; font-weight: 600;
+      text-align: left; padding: 6px 14px;
+      border-bottom: 1px solid #e0e0e0;
+    }
+    .ip-table td { padding: 5px 14px; border-bottom: 1px solid #f0f0f0; font-family: monospace; }
+    .bar {
+      display: inline-block; height: 8px;
+      border-radius: 4px; background: #E24B4A;
+      vertical-align: middle; transition: width 0.3s;
+    }
+    .bar.ok { background: #1D9E75; }
+
+    /* ── Controls ── */
+    .controls {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    button {
+      font-family: 'Segoe UI', sans-serif;
+      font-size: 13px;
+      padding: 8px 20px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      background: white;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover { background: #f0f0f0; }
+    button.attack-active { background: #E24B4A; color: white; border-color: #E24B4A; }
+
+    /* ── Toggle switch ── */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #555;
+      margin-left: auto;
+    }
+    .toggle { position: relative; width: 38px; height: 22px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .slider-t {
+      position: absolute; inset: 0;
+      background: #ccc; border-radius: 99px; cursor: pointer;
+      transition: background 0.2s;
+    }
+    .slider-t:before {
+      content: '';
+      position: absolute;
+      width: 16px; height: 16px;
+      left: 3px; top: 3px;
+      background: white; border-radius: 50%;
+      transition: transform 0.2s;
+    }
+    input:checked + .slider-t { background: #1D9E75; }
+    input:checked + .slider-t:before { transform: translateX(16px); }
+
+    /* ── Status badge ── */
+    .badge {
+      font-size: 10px; padding: 2px 9px;
+      border-radius: 99px; font-weight: 600;
+    }
+    .badge-on  { background: #e8f8f1; color: #1D9E75; }
+    .badge-off { background: #fdeaea; color: #E24B4A; }
+  </style>
+</head>
+<body>
+
+<h1>HTTP Flood Attack Simulation - OSI Application Layer Defense</h1>
+<p class="subtitle">OSI Layer 7 · Rate Limiting · IP Blacklisting · Real-time visualization</p>
+
+<!-- Stat cards -->
+<div class="stats">
+  <div class="stat">
+    <div class="stat-label">Requests / sec (RPS)</div>
+    <div class="stat-val" id="s-rps">0</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Blocked requests</div>
+    <div class="stat-val danger" id="s-blocked">0</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Passed requests</div>
+    <div class="stat-val ok" id="s-passed">0</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Server load</div>
+    <div class="stat-val" id="s-load">0%</div>
+  </div>
+</div>
+
+<!-- Two-panel view -->
+<div class="panels">
+
+  <!-- Left: HTTP request log -->
+  <div class="panel">
+    <div class="panel-head">
+      Traffic log (HTTP requests)
+      <span class="badge badge-off" id="waf-badge">WAF: off</span>
+    </div>
+    <div class="log-body" id="logBody"></div>
+  </div>
+
+  <!-- Right: RPS chart + IP table -->
+  <div class="panel">
+    <div class="panel-head">
+      RPS chart
+      <span style="font-size:11px;color:#aaa">last 20 seconds</span>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="rpsChart"></canvas>
+    </div>
+    <div style="padding: 0 0 8px;">
+      <table class="ip-table">
+        <thead>
+          <tr>
+            <th>IP address</th>
+            <th>Requests</th>
+            <th>Status</th>
+            <th>Intensity</th>
+          </tr>
+        </thead>
+        <tbody id="ipTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<!-- Controls -->
+<div class="controls">
+  <button id="btnAttack" onclick="toggleAttack()">Launch attack</button>
+  <div class="toggle-row">
+    Defense (Rate Limiting + Blacklist)
+    <label class="toggle">
+      <input type="checkbox" id="defToggle" onchange="toggleDefense(this)" />
+      <span class="slider-t"></span>
+    </label>
+  </div>
+</div>
+
+<script>
+  // ─────────────────────────────────────────────
+  //  CONFIGURATION
+  // ─────────────────────────────────────────────
+  const RATE_LIMIT          = 10;   // max requests/sec before HTTP 429
+  const BLACKLIST_THRESHOLD = 30;   // cumulative threshold before HTTP 403
+  const TICK_MS             = 500;  // simulation interval (ms)
+
+  // Legitimate user IPs
+  const LEGITIMATE_IPS = ['93.123.45.12', '185.22.67.4', '91.130.55.9'];
+
+  // Attacking IPs (bots)
+  const ATTACK_IPS = [
+    '198.51.100.1', '198.51.100.2', '198.51.100.3',
+    '198.51.100.4', '203.0.113.5'
+  ];
+
+  // Sample HTTP paths
+  const PATHS = ['/', '/api/data', '/login', '/search', '/checkout', '/api/user'];
+
+  // ─────────────────────────────────────────────
+  //  STATE
+  // ─────────────────────────────────────────────
+  let attacking    = false;
+  let defenseOn    = false;
+  let totalBlocked = 0;
+  let totalPassed  = 0;
+  let ipCounts     = {};         // { ip: request count }
+  let ipBlacklist  = new Set();  // blocked IP addresses
+  let rpsHistory   = new Array(20).fill(0);
+  let intervalId   = null;
+
+  // ─────────────────────────────────────────────
+  //  HELPER FUNCTIONS
+  // ─────────────────────────────────────────────
+
+  /** Returns current time as HH:MM:SS */
+  function timestamp() {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()]
+      .map(n => String(n).padStart(2, '0'))
+      .join(':');
+  }
+
+  /**
+   * Appends one row to the traffic log.
+   * @param {string} ip     - requester IP address
+   * @param {string} status - '200', '429', or '403'
+   * @param {string} path   - HTTP request path
+   */
+  function addLog(ip, status, path) {
+    const cssClass = status === '200' ? 'allow' : status === '429' ? 'limit' : 'block';
+    const icon     = status === '200' ? '[+]'   : status === '429' ? '[!]'   : '[-]';
+    const label    = status === '200' ? 'PASS'  : status === '429' ? 'LIMIT' : 'BLOCK';
+
+    const line = document.createElement('div');
+    line.className = `log-line ${cssClass}`;
+    line.innerHTML =
+      `<span class="log-time">${timestamp()}</span>` +
+      `<span class="log-ip">${ip}</span>` +
+      `<span>GET ${path}</span>` +
+      `<span style="margin-left:auto;font-weight:700">${icon} HTTP ${status} ${label}</span>`;
+
+    const logBody = document.getElementById('logBody');
+    logBody.appendChild(line);
+    if (logBody.children.length > 60) logBody.removeChild(logBody.firstChild);
+    logBody.scrollTop = logBody.scrollHeight;
+  }
+
+  /** Refreshes the top-5 IP address table */
+  function updateIpTable() {
+    const sorted = Object.entries(ipCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+
+    document.getElementById('ipTable').innerHTML = sorted.map(([ip, cnt]) => {
+      const isAttacker = ATTACK_IPS.includes(ip);
+      const isBlocked  = ipBlacklist.has(ip);
+      const barWidth   = Math.min(80, Math.round(cnt / 2));
+      const barClass   = isBlocked ? '' : 'ok';
+      const statusHtml = isBlocked
+        ? '<span style="color:#E24B4A;font-weight:700">BLOCKED</span>'
+        : isAttacker
+          ? '<span style="color:#BA7517">attacker</span>'
+          : '<span style="color:#1D9E75">legitimate</span>';
+
+      return `<tr>
+        <td>${ip}</td>
+        <td>${cnt}</td>
+        <td>${statusHtml}</td>
+        <td><span class="bar ${barClass}" style="width:${barWidth}px"></span></td>
+      </tr>`;
+    }).join('');
+  }
+
+  /** Draws the RPS line chart using the Canvas API */
+  function drawChart() {
+    const canvas = document.getElementById('rpsChart');
+    const ctx    = canvas.getContext('2d');
+    const W = canvas.offsetWidth;
+    const H = 130;
+    canvas.width  = W;
+    canvas.height = H;
+    ctx.clearRect(0, 0, W, H);
+
+    const maxVal = Math.max(40, ...rpsHistory);
+    const step   = W / (rpsHistory.length - 1);
+
+    // Red line — actual traffic
+    ctx.beginPath();
+    ctx.strokeStyle = '#E24B4A';
+    ctx.lineWidth   = 2;
+    rpsHistory.forEach((v, i) => {
+      const x = i * step;
+      const y = H - (v / maxVal) * (H - 10) - 5;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Green dashed line — rate limit threshold
+    const limitY = H - (RATE_LIMIT * 2 / maxVal) * (H - 10) - 5;
+    ctx.beginPath();
+    ctx.strokeStyle = '#1D9E75';
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(0, limitY);
+    ctx.lineTo(W, limitY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#1D9E75';
+    ctx.font      = '10px Segoe UI';
+    ctx.fillText('rate limit', 4, limitY - 4);
+  }
+
+  // ─────────────────────────────────────────────
+  //  CORE SIMULATION LOGIC — ONE TICK
+  // ─────────────────────────────────────────────
+
+  function tick() {
+    let tickRps = 0;
+
+    // 1) Legitimate requests — 1-2 per tick
+    const legitCount = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < legitCount; i++) {
+      const ip   = LEGITIMATE_IPS[Math.floor(Math.random() * LEGITIMATE_IPS.length)];
+      const path = PATHS[Math.floor(Math.random() * PATHS.length)];
+      ipCounts[ip] = (ipCounts[ip] || 0) + 1;
+      addLog(ip, '200', path);   // legitimate users always pass
+      totalPassed++;
+      tickRps++;
+    }
+
+    // 2) Attack requests — 8-17 per tick (only when attack is active)
+    if (attacking) {
+      const atkCount = 8 + Math.floor(Math.random() * 10);
+      for (let i = 0; i < atkCount; i++) {
+        const ip   = ATTACK_IPS[Math.floor(Math.random() * ATTACK_IPS.length)];
+        const path = PATHS[Math.floor(Math.random() * PATHS.length)];
+        ipCounts[ip] = (ipCounts[ip] || 0) + 1;
+
+        if (defenseOn) {
+          // Check 1: IP already blacklisted?
+          if (ipBlacklist.has(ip)) {
+            addLog(ip, '403', path);
+            totalBlocked++;
+          }
+          // Check 2: Cumulative threshold exceeded — add to blacklist
+          else if (ipCounts[ip] > BLACKLIST_THRESHOLD) {
+            ipBlacklist.add(ip);
+            addLog(ip, '403', path);
+            totalBlocked++;
+          }
+          // Check 3: Rate limit exceeded — 429 Too Many Requests
+          else if (ipCounts[ip] > RATE_LIMIT) {
+            addLog(ip, '429', path);
+            totalBlocked++;
+          }
+          // Otherwise: still under threshold, let through
+          else {
+            addLog(ip, '200', path);
+            totalPassed++;
+          }
+        } else {
+          // No defense — everything passes
+          addLog(ip, '200', path);
+          totalPassed++;
+        }
+        tickRps++;
+      }
+    }
+
+    // 3) Update stats
+    rpsHistory.push(tickRps * 2);
+    rpsHistory.shift();
+
+    const load   = Math.min(100, Math.round((tickRps * 2) / 40 * 100));
+    const loadEl = document.getElementById('s-load');
+    document.getElementById('s-rps').textContent     = tickRps * 2;
+    document.getElementById('s-blocked').textContent = totalBlocked;
+    document.getElementById('s-passed').textContent  = totalPassed;
+    loadEl.textContent  = load + '%';
+    loadEl.className    = 'stat-val ' + (load > 80 ? 'danger' : load > 50 ? 'warn' : 'ok');
+
+    updateIpTable();
+    drawChart();
+  }
+
+  // ─────────────────────────────────────────────
+  //  CONTROLS
+  // ─────────────────────────────────────────────
+
+  function toggleAttack() {
+    attacking = !attacking;
+    const btn = document.getElementById('btnAttack');
+    if (attacking) {
+      btn.textContent = 'Stop attack';
+      btn.classList.add('attack-active');
+    } else {
+      btn.textContent = 'Launch attack';
+      btn.classList.remove('attack-active');
+    }
+  }
+
+  function toggleDefense(el) {
+    defenseOn = el.checked;
+    // Reset blacklist on toggle — fresh start
+    if (defenseOn) ipBlacklist.clear();
+    const badge = document.getElementById('waf-badge');
+    badge.textContent = defenseOn ? 'WAF: on' : 'WAF: off';
+    badge.className   = 'badge ' + (defenseOn ? 'badge-on' : 'badge-off');
+  }
+
+  // Start simulation immediately (legitimate traffic only)
+  intervalId = setInterval(tick, TICK_MS);
+</script>
+</body>
+</html>
